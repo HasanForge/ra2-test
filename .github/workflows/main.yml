@@ -3,6 +3,11 @@ name: Port TS/JS Module to C++ SDL (Free Tier)
 on:
   workflow_dispatch:
     inputs:
+      source_git_url:
+        description: "Optional external Git URL to clone as reference (leave empty to use this repo)"
+        required: false
+        default: ""
+        type: string
       source_file:
         description: "TS/JS file to port (e.g. src/game/map/Tile.ts)"
         required: true
@@ -21,8 +26,8 @@ on:
           - gemini-3.8-flash
           - gemini-3.6-flash
           - gemini-3.5-flash-lite
-      notes:
-        description: "Extra hints (e.g. fixed-point math, SDL2, skip rendering)"
+      extra_prompt:
+        description: "Extra prompt / custom instructions for Gemini"
         required: false
         default: ""
         type: string
@@ -40,6 +45,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Clone external source repo (if provided)
+        if: ${{ inputs.source_git_url != '' }}
+        run: |
+          rm -rf _source_repo
+          git clone --depth 1 "${{ inputs.source_git_url }}" _source_repo
+
       - name: Install C++ & SDL2 build tools
         run: |
           sudo apt-get update
@@ -54,17 +65,27 @@ jobs:
           prompt: |
             You are porting a TypeScript/JavaScript WebGL Red Alert 2 engine to C++ with SDL2.
 
+            Source location:
+            - If `_source_repo/` exists, read the source from `_source_repo/${{ inputs.source_file }}` (and its direct imports inside `_source_repo/`).
+            - Otherwise, read from `${{ inputs.source_file }}` in the current repository.
+
             Task:
-            - Read `${{ inputs.source_file }}` and only the local types/imports it directly depends on.
-            - Port it into clean C++17 header/source files under `${{ inputs.target_dir }}`.
+            - Port that module into clean C++17 header/source files under `${{ inputs.target_dir }}`.
             - Keep simulation logic decoupled from SDL/rendering. Preserve deterministic integer/fixed-point math where applicable.
             - Update `CMakeLists.txt` if needed so the new file is compiled.
-            - Extra notes: ${{ inputs.notes }}
+            - Do NOT modify or commit `_source_repo/`.
+
+            Extra instructions:
+            ${{ inputs.extra_prompt }}
 
             After writing the files:
             1. Configure and build with CMake + Ninja (`cmake -B build -G Ninja && cmake --build build`).
             2. Fix any compile errors until it builds cleanly.
             3. Leave a short summary of what was ported and any stubs/TODOs remaining.
+
+      - name: Remove cloned source repo before PR
+        if: ${{ always() }}
+        run: rm -rf _source_repo
 
       - name: Open Pull Request with ported code
         uses: peter-evans/create-pull-request@v6
@@ -75,6 +96,6 @@ jobs:
           title: "Port `${{ inputs.source_file }}` to C++/SDL"
           body: |
             Automated C++/SDL port of `${{ inputs.source_file }}` into `${{ inputs.target_dir }}` using `${{ inputs.model }}`.
+            ${{ inputs.source_git_url != '' && format('Reference repo: `{0}`', inputs.source_git_url) || '' }}
 
             Review carefully for determinism, memory lifetimes, and parity with the TS/JS reference before merging.
-            
